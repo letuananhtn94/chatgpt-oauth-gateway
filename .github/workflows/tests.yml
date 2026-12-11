@@ -10,3 +10,4 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt pytest
       - run: PYTHONPATH=. pytest -q
+      - run: docker build -t chatgpt-oauth-gateway:ci .
