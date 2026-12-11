@@ -56,3 +56,31 @@ def test_browser_origin_and_cookie(tmp_path,monkeypatch):
     assert "secure" in r.headers["set-cookie"].lower()
     assert client.get("/admin/api/status").status_code==200
     assert client.post("/admin/api/disconnect",headers={"Origin":"https://evil.example.com"}).status_code==403
+
+
+def test_inference_requires_response_completed(monkeypatch):
+    import asyncio
+    from app import inference
+    async def fake_access():return "fake-oauth-bearer"
+    async def fake_models():return [{"slug":"test-model","display_name":"Test"}]
+    class FakeResponse:
+        status_code=200
+        async def aiter_lines(self):
+            yield 'data: {"type":"response.output_text.delta","delta":"partial"}'
+    class Stream:
+        async def __aenter__(self):return FakeResponse()
+        async def __aexit__(self,*args):return None
+    class Client:
+        def __init__(self,**kwargs):pass
+        async def __aenter__(self):return self
+        async def __aexit__(self,*args):return None
+        def stream(self,method,url,*,headers,json):
+            assert method=="POST" and url=="https://api.openai.com/v1/responses"
+            assert json["store"] is False and json["stream"] is True
+            assert headers["Authorization"]=="Bearer fake-oauth-bearer"
+            return Stream()
+    monkeypatch.setattr(inference,"access_token",fake_access)
+    monkeypatch.setattr(inference,"fetch_models",fake_models)
+    monkeypatch.setattr(inference.httpx,"AsyncClient",Client)
+    with pytest.raises(RuntimeError,match="response.completed"):
+        asyncio.run(inference.generate(model="test-model",prompt="Test"))
