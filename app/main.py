@@ -1,0 +1,138 @@
+"""Authenticated self-hosted gateway, never a paid OpenAI API proxy."""
+from __future__ import annotations
+import asyncio,hashlib,hmac,os,secrets,time
+from collections import deque
+from fastapi import Depends,FastAPI,Header,HTTPException,Request,Response
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel,Field
+from .inference import HISTORY,connection_status,fetch_models,generate,log
+from .oauth import revoke
+from .security import delete_credentials,read_credentials
+
+app=FastAPI(title="ChatGPT OAuth Gateway",docs_url=None,redoc_url=None,openapi_url=None)
+SESSIONS:dict[str,int]={}
+ATTEMPTS:deque[int]=deque(maxlen=100)
+SESSION_TTL=8*3600
+
+def setting(key:str)->str:return os.getenv(key,"").strip()
+
+def check_origin(request:Request)->None:
+    expected=setting("PUBLIC_ORIGIN")
+    if not expected:raise HTTPException(503,"PUBLIC_ORIGIN is required")
+    if request.headers.get("origin")!=expected:raise HTTPException(403,"Untrusted request origin")
+
+def require_admin(request:Request)->None:
+    raw=request.cookies.get("gw_session","")
+    digest=hashlib.sha256(raw.encode()).hexdigest()
+    if not raw or SESSIONS.get(digest,0)<time.time():raise HTTPException(401,"Sign in required")
+
+def require_service(authorization:str=Header(default=""))->None:
+    token=setting("GATEWAY_API_TOKEN")
+    if len(token)<32 or not hmac.compare_digest(authorization,"Bearer "+token):
+        raise HTTPException(401,"Invalid gateway token")
+
+class Login(BaseModel):
+    password:str=Field(min_length=1,max_length=256)
+class InferenceRequest(BaseModel):
+    model:str=Field(min_length=1,max_length=200)
+    prompt:str=Field(min_length=1,max_length=16000)
+    max_output_tokens:int=Field(default=900,ge=1,le=1500)
+
+@app.get("/health")
+def health():
+    return {"status":"ok","oauth_configured":connection_status().get("plan_usage",False)}
+
+@app.get("/api/status",dependencies=[Depends(require_service)])
+def status():
+    return connection_status()
+
+@app.get("/api/models",dependencies=[Depends(require_service)])
+async def models():
+    try:return {"models":await fetch_models()}
+    except PermissionError:raise HTTPException(409,"ChatGPT plan usage is not authorized")
+    except Exception:raise HTTPException(502,"Model catalog unavailable")
+
+@app.post("/api/generate",dependencies=[Depends(require_service)])
+async def inference(body:InferenceRequest):
+    try:return await generate(**body.model_dump())
+    except PermissionError:raise HTTPException(409,"ChatGPT plan usage is not authorized")
+    except ValueError as e:raise HTTPException(400,str(e))
+    except RuntimeError as e:
+        if "limit" in str(e).lower():raise HTTPException(429,"ChatGPT plan limit reached; no paid fallback")
+        raise HTTPException(502,"ChatGPT inference failed")
+    except Exception:
+        log("inference","error")
+        raise HTTPException(502,"ChatGPT inference unavailable")
+
+@app.get("/admin",response_class=HTMLResponse)
+def admin_page():
+    return HTML_PAGE
+
+@app.post("/admin/login")
+def login(body:Login,request:Request,response:Response):
+    check_origin(request)
+    now=int(time.time())
+    while ATTEMPTS and ATTEMPTS[0]<now-60:ATTEMPTS.popleft()
+    if len(ATTEMPTS)>=5:raise HTTPException(429,"Too many login attempts")
+    ATTEMPTS.append(now)
+    password=setting("GATEWAY_ADMIN_PASSWORD")
+    if len(password)<20 or not hmac.compare_digest(password,body.password):
+        raise HTTPException(401,"Incorrect password")
+    raw=secrets.token_urlsafe(40)
+    SESSIONS[hashlib.sha256(raw.encode()).hexdigest()]=now+SESSION_TTL
+    response.set_cookie("gw_session",raw,httponly=True,secure=setting("COOKIE_SECURE")!="false",
+        samesite="strict",max_age=SESSION_TTL,path="/admin")
+    log("admin-login","ok")
+    return {"authenticated":True}
+
+@app.get("/admin/api/status",dependencies=[Depends(require_admin)])
+def ui_status():
+    return connection_status()
+@app.get("/admin/api/logs",dependencies=[Depends(require_admin)])
+def ui_logs():
+    return {"events":list(HISTORY)}
+@app.get("/admin/api/models",dependencies=[Depends(require_admin)])
+async def ui_models():
+    try:return {"models":await fetch_models()}
+    except Exception:raise HTTPException(409,"Cannot list models; check OAuth connection")
+
+@app.post("/admin/logout",dependencies=[Depends(require_admin)])
+def logout(request:Request,response:Response):
+    check_origin(request)
+    raw=request.cookies.get("gw_session","")
+    SESSIONS.pop(hashlib.sha256(raw.encode()).hexdigest(),None)
+    response.delete_cookie("gw_session",path="/admin")
+    return {"authenticated":False}
+
+@app.post("/admin/api/disconnect",dependencies=[Depends(require_admin)])
+async def disconnect(request:Request):
+    check_origin(request)
+    row=read_credentials()
+    confirmed=False
+    if row:
+        try:confirmed=await asyncio.to_thread(revoke,row)
+        except Exception:pass
+    delete_credentials()
+    log("disconnect","revoked" if confirmed else "unconfirmed")
+    return {"disconnected":True,"remote_revocation_confirmed":confirmed}
+
+HTML_PAGE="""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ChatGPT OAuth Gateway</title>
+<style>:root{color-scheme:dark;font-family:system-ui;background:#090f1d;color:#e2e8f0}body{margin:0;display:flex;min-height:100vh}aside{background:#111c30;width:210px;padding:24px;border-right:1px solid #26364b}aside p,small,.dim{color:#94a3b8}main{padding:35px;flex:1;max-width:950px}h1{font-size:28px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:15px}.panel{background:#142137;border:1px solid #29374c;border-radius:13px;padding:22px;margin:18px 0}button,input{padding:12px;border-radius:9px;border:1px solid #40536a;background:#18273e;color:white;font:inherit}button{cursor:pointer}.primary{background:#087f66}.danger{background:#863046}input{max-width:400px;width:100%;box-sizing:border-box}a{color:#5ce3c3}pre{overflow:auto;white-space:pre-wrap}.hidden{display:none}code{padding:4px;background:#0a1528}@media(max-width:700px){body{display:block}aside{width:auto;padding:15px}main{padding:20px}}</style>
+<aside><strong>◈ AI GATEWAY</strong><p>Intelligence Pro</p><p>Overview</p><p>ChatGPT account</p><p>Models</p><p>Activity</p></aside>
+<main><h1>ChatGPT OAuth Gateway</h1><p class="dim">Open source · self-hosted · OAuth only · no paid API fallback</p>
+<section id="login" class="panel"><h2>Admin sign in</h2><input id="pass" type="password" placeholder="Admin password" autocomplete="current-password"> <button class="primary" onclick="signIn()">Sign in</button></section>
+<section id="dashboard" class="hidden">
+<div class="grid"><div class="panel"><small>Connection</small><h2 id="state">—</h2></div><div class="panel"><small>Plan permission</small><h2 id="plan">—</h2></div><div class="panel"><small>Models</small><h2 id="nmodels">—</h2></div></div>
+<div class="panel"><h2>ChatGPT account</h2><p id="account">—</p><p>Connect locally with <code>python -m app.cli login</code>, then securely transfer encrypted credential files to your VM.</p><a href="https://chatgpt.com/#settings/Usage" target="_blank" rel="noopener noreferrer">ChatGPT usage and limits</a><p><button class="danger" onclick="disconnect()">Disconnect</button> <button onclick="reload()">Refresh</button> <button onclick="logout()">Log out</button></p></div>
+<div class="panel"><h2>Available models</h2><div id="models">—</div></div><div class="panel"><h2>Activity (no prompts or secrets)</h2><pre id="logs">—</pre></div>
+</section><p id="msg" role="status"></p></main>
+<script>
+const $=id=>document.getElementById(id);
+async function req(path,method='GET',body){const r=await fetch(path,{method,credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);return r.json()}
+function say(v){$('msg').textContent=v}
+async function signIn(){try{await req('/admin/login','POST',{password:$('pass').value});$('pass').value='';await reload()}catch(e){say('Sign in failed: '+e.message)}}
+async function reload(){try{const s=await req('/admin/api/status');$('login').classList.add('hidden');$('dashboard').classList.remove('hidden');$('state').textContent=s.status;$('plan').textContent=s.plan_usage?'Granted':'Unavailable';$('account').textContent=s.email||'Not connected';try{const a=await req('/admin/api/models');$('nmodels').textContent=a.models.length;$('models').replaceChildren(...a.models.map(m=>{const p=document.createElement('p');p.textContent=m.display_name+' · '+m.slug;return p}))}catch(e){$('nmodels').textContent='—';$('models').textContent='Model catalog unavailable'}try{$('logs').textContent=JSON.stringify((await req('/admin/api/logs')).events,null,2)}catch(e){}say('')}catch(e){$('dashboard').classList.add('hidden');$('login').classList.remove('hidden')}}
+async function disconnect(){if(!confirm('Disconnect and revoke the OAuth session?'))return;try{const r=await req('/admin/api/disconnect','POST',{});say(r.remote_revocation_confirmed?'Session revoked':'Local credentials removed; remote revocation unconfirmed');await reload()}catch(e){say(e.message)}}
+async function logout(){try{await req('/admin/logout','POST',{})}finally{location.reload()}}
+reload();
+</script></html>"""
