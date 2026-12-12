@@ -3,6 +3,11 @@ services:
     build: .
     init: true
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     environment:
       GATEWAY_DATA_DIR: /data
       GATEWAY_ADMIN_PASSWORD: ${GATEWAY_ADMIN_PASSWORD:?Set a strong GATEWAY_ADMIN_PASSWORD}
