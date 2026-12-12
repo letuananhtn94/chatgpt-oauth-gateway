@@ -8,7 +8,18 @@ from .codex_admin import codex_admin
 from .subscription_guard import subscription_guard
 from .native_worker import execute
 
+FORBIDDEN_ENV=("GATEWAY_ADMIN_PASSWORD","GATEWAY_API_TOKEN","OPENAI_API_KEY","ANTHROPIC_API_KEY")
+
+def verify_environment():
+    if any(os.getenv(key) for key in FORBIDDEN_ENV):
+        raise RuntimeError("Worker isolation check failed: forbidden environment variables present")
+
 app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
+
+@app.on_event("startup")
+async def verify_startup():
+    verify_environment()
+
 
 class Job(BaseModel):
     model:str=Field(min_length=1,max_length=200)
@@ -16,6 +27,7 @@ class Job(BaseModel):
 
 @app.post("/execute")
 async def run(body:Job,authorization:str=Header(default="")):
+    verify_environment()
     token=os.getenv("WORKER_TOKEN","")
     if len(token)<32 or not hmac.compare_digest(authorization,"Bearer "+token):
         raise HTTPException(401,"Unauthorized")
