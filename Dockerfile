@@ -13,4 +13,4 @@ RUN pip install --no-cache-dir -r requirements.txt && groupadd -g 10001 gateway 
 COPY app ./app
 USER gateway
 EXPOSE 8090
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8090", "--proxy-headers", "--forwarded-allow-ips", "127.0.0.1"]
+CMD ["sh", "-ec", "umask 077; mkdir -p \"$CODEX_HOME\"; chmod 700 \"$CODEX_HOME\"; exec uvicorn app.main:app --host 0.0.0.0 --port 8090 --proxy-headers --forwarded-allow-ips 127.0.0.1"]
