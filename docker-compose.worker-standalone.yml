@@ -26,8 +26,8 @@ services:
 volumes:
   existing_gateway_data:
     external: true
-    name: ${EXISTING_GATEWAY_VOLUME:?Set existing Docker volume name}
+    name: ${EXISTING_GATEWAY_VOLUME}
 networks:
   worker_link:
     external: true
-    name: ${WORKER_NETWORK:-gateway-worker-link}
+    name: gateway-worker-link
