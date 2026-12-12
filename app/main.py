@@ -34,6 +34,9 @@ def require_service(authorization:str=Header(default=""))->None:
     if len(token)<32 or not hmac.compare_digest(authorization,"Bearer "+token):
         raise HTTPException(401,"Invalid gateway token")
 
+from .compat import router as compat_router
+app.include_router(compat_router,dependencies=[Depends(require_service)])
+
 class Login(BaseModel):
     password:str=Field(min_length=1,max_length=256)
 class InferenceRequest(BaseModel):
