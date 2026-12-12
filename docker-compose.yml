@@ -27,32 +27,5 @@ services:
       timeout: 7s
       retries: 4
       start_period: 20s
-  native-worker:
-    profiles: [worker]
-    build: .
-    init: true
-    restart: unless-stopped
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    pids_limit: 128
-    read_only: true
-    tmpfs:
-      - /tmp:mode=1777
-    environment:
-      CODEX_HOME: /data/codex
-      HOME: /tmp
-      GATEWAY_ADMIN_PASSWORD: ""
-      GATEWAY_API_TOKEN: ""
-      OPENAI_API_KEY: ""
-      ANTHROPIC_API_KEY: ""
-      WORKER_TOKEN: ${WORKER_TOKEN:-}
-      ENABLE_EXPERIMENTAL_NATIVE_CHAT: ${ENABLE_EXPERIMENTAL_NATIVE_CHAT:-false}
-    volumes:
-      - type: volume
-        source: gateway_data
-        target: /data/codex
-        volume:
-          subpath: codex
-    command: ["uvicorn","app.worker_service:app","--host","0.0.0.0","--port","8091"]
 volumes:
   gateway_data:
