@@ -41,6 +41,10 @@ services:
     environment:
       CODEX_HOME: /data/codex
       HOME: /tmp
+      GATEWAY_ADMIN_PASSWORD: ""
+      GATEWAY_API_TOKEN: ""
+      OPENAI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
       WORKER_TOKEN: ${WORKER_TOKEN:-}
       ENABLE_EXPERIMENTAL_NATIVE_CHAT: ${ENABLE_EXPERIMENTAL_NATIVE_CHAT:-false}
     volumes:
