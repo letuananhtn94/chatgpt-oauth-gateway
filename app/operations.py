@@ -46,3 +46,13 @@ def dashboard():
     with db() as c:
         count,avg=c.execute("SELECT count(*),avg(seconds) FROM events").fetchone()
         return {"successful_native_requests":count,"average_seconds":round(avg or 0,2),"retention":1000,"external_native_inference":False}
+
+def default_model():
+    with db() as c:
+        row=c.execute("SELECT value FROM settings WHERE name='default_model'").fetchone()
+        return row[0] if row else ""
+
+def set_default_model(model):
+    if not isinstance(model,str) or not 1<=len(model)<=200:raise ValueError("Invalid model")
+    with db() as c:
+        c.execute("INSERT OR REPLACE INTO settings VALUES('default_model',?)",(model,))
