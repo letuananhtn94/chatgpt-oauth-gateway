@@ -1,0 +1,29 @@
+services:
+  gateway:
+    environment:
+      NATIVE_WORKER_URL: http://native-worker:8091
+      WORKER_TOKEN: ${WORKER_TOKEN:?Set a dedicated random worker token}
+    depends_on:
+      - native-worker
+  native-worker:
+    build: .
+    init: true
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      CODEX_HOME: /data/codex
+      HOME: /tmp
+      WORKER_TOKEN: ${WORKER_TOKEN:?Set a dedicated random worker token}
+      ENABLE_EXPERIMENTAL_NATIVE_CHAT: ${ENABLE_EXPERIMENTAL_NATIVE_CHAT:-false}
+    volumes:
+      - type: volume
+        source: gateway_data
+        target: /data/codex
+        volume:
+          subpath: codex
+    command: ["uvicorn","app.worker_service:app","--host","0.0.0.0","--port","8091"]
