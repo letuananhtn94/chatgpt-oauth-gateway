@@ -9,6 +9,7 @@ services:
       GATEWAY_API_TOKEN: ${GATEWAY_API_TOKEN:?Set a strong GATEWAY_API_TOKEN}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN to your HTTPS gateway origin}
       COOKIE_SECURE: "true"
+      ENABLE_EXPERIMENTAL_NATIVE_CHAT: ${ENABLE_EXPERIMENTAL_NATIVE_CHAT:-false}
     expose:
       - "8090"
     volumes:
