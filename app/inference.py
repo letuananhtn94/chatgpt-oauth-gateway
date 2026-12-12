@@ -55,7 +55,7 @@ async def generate(*,model:str,prompt:str,max_output_tokens:int=900)->dict[str,A
     catalog=await fetch_models()
     if model not in {x["slug"] for x in catalog}:raise ValueError("Model not available for connected account")
     body={"model":model,"input":[{"role":"user","content":prompt}],
-          "store":False,"stream":True,"max_output_tokens":max_output_tokens}
+          "store":False,"stream":True}
     chunks=[];count=0;completed=None
     async with httpx.AsyncClient(timeout=httpx.Timeout(120,connect=15),follow_redirects=False,trust_env=False) as client:
         async with client.stream("POST",API+"/responses",
