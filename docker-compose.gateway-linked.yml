@@ -1,0 +1,38 @@
+services:
+  gateway:
+    build: .
+    init: true
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    environment:
+      GATEWAY_DATA_DIR: /data
+      GATEWAY_ADMIN_PASSWORD: ${GATEWAY_ADMIN_PASSWORD:?Set a strong GATEWAY_ADMIN_PASSWORD}
+      GATEWAY_API_TOKEN: ${GATEWAY_API_TOKEN:?Set a strong GATEWAY_API_TOKEN}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN to your HTTPS gateway origin}
+      COOKIE_SECURE: "true"
+      ENABLE_EXPERIMENTAL_NATIVE_CHAT: ${ENABLE_EXPERIMENTAL_NATIVE_CHAT:-false}
+      NATIVE_WORKER_URL: ${NATIVE_WORKER_URL:-}
+      WORKER_TOKEN: ${WORKER_TOKEN:-}
+    networks:
+      - default
+      - worker_link
+    expose:
+      - "8090"
+    volumes:
+      - gateway_data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health',timeout=5).close()"]
+      interval: 30s
+      timeout: 7s
+      retries: 4
+      start_period: 20s
+volumes:
+  gateway_data:
+networks:
+  worker_link:
+    external: true
+    name: ${WORKER_NETWORK:-gateway-worker-link}
