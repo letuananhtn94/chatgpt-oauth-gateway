@@ -1,0 +1,48 @@
+import hashlib
+import os
+import secrets
+import sqlite3
+import time
+from pathlib import Path
+from contextlib import contextmanager
+
+@contextmanager
+def db():
+    path=Path(os.getenv("GATEWAY_DATA_DIR","/data"))/"operations.sqlite3"
+    fd=os.open(path,os.O_CREAT|os.O_RDWR,0o600)
+    os.close(fd)
+    conn=sqlite3.connect(path,timeout=5)
+    try:
+        conn.executescript("CREATE TABLE IF NOT EXISTS keys(id TEXT PRIMARY KEY, digest TEXT NOT NULL, created INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, created INTEGER, model TEXT, seconds REAL); CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY,value TEXT NOT NULL);")
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+def create_key():
+    token=secrets.token_urlsafe(32)
+    key_id=secrets.token_hex(8)
+    with db() as c:
+        c.execute("INSERT INTO keys VALUES(?,?,?)",(key_id,hashlib.sha256(token.encode()).hexdigest(),int(time.time())))
+    return {"id":key_id,"token":token,"scope":"status:read"}
+
+def keys():
+    with db() as c:
+        return [{"id":i,"created":t,"scope":"status:read"} for i,t in c.execute("SELECT id,created FROM keys ORDER BY created DESC")]
+
+def revoke_key(key_id):
+    with db() as c:c.execute("DELETE FROM keys WHERE id=?",(key_id,))
+
+def valid_key(token):
+    if not token or len(token)>128:return False
+    with db() as c:return c.execute("SELECT 1 FROM keys WHERE digest=?",(hashlib.sha256(token.encode()).hexdigest(),)).fetchone() is not None
+
+def record(model,seconds):
+    with db() as c:
+        c.execute("INSERT INTO events(created,model,seconds) VALUES(?,?,?)",(int(time.time()),model,seconds))
+        c.execute("DELETE FROM events WHERE id NOT IN (SELECT id FROM events ORDER BY id DESC LIMIT 1000)")
+
+def dashboard():
+    with db() as c:
+        count,avg=c.execute("SELECT count(*),avg(seconds) FROM events").fetchone()
+        return {"successful_native_requests":count,"average_seconds":round(avg or 0,2),"retention":1000,"external_native_inference":False}
