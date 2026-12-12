@@ -226,25 +226,19 @@ async def run_native(request:Request,body:dict,prompt:str="Explain Python list c
             model=body.get("model") or operations.default_model() or "gpt-6.2-sol"
             if model not in {m.get("model") for m in catalog.get("data",[])}:raise HTTPException(400,"Model unavailable")
             started=time.monotonic()
-            env={k:v for k,v in os.environ.items() if k in ("PATH","HOME","CODEX_HOME","LANG","SSL_CERT_FILE","SSL_CERT_DIR")}
-            with tempfile.TemporaryDirectory(prefix="codex-smoke-") as cwd:
-                proc=await asyncio.create_subprocess_exec("codex","exec","--sandbox","read-only","--skip-git-repo-check","-m",model,"-",cwd=cwd,env=env,start_new_session=True,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
-                try:
-                    out,_=await asyncio.wait_for(proc.communicate(("Answer in text only. Do not use tools or access files.\n"+prompt).encode()),90)
-                finally:
-                    if proc.returncode is None:
-                        try:os.killpg(proc.pid,signal.SIGKILL)
-                        except ProcessLookupError:pass
-                        await proc.wait()
-                if proc.returncode:raise HTTPException(502,"Codex smoke test failed")
-                try:after=await codex_admin._rpc("account/rateLimits/read")
-                except Exception:after={}
-                try:operations.record(model,time.monotonic()-started)
-                except Exception:log("operations","record_failed")
-                def snapshot(u):
-                    l=u.get("rateLimits") or {}
-                    return {k:(l.get(k) or {}).get("usedPercent") for k in ("primary","secondary")}
-                return Response(content=__import__("json").dumps({"answer":out.decode(errors="replace")[:8000],"model":model,"seconds":round(time.monotonic()-started,1),"before":snapshot(usage),"after":snapshot(after)}),media_type="application/json",headers={"Cache-Control":"no-store"})
+            from .native_worker import execute
+            try:
+                answer=await execute(model,prompt)
+            except asyncio.TimeoutError:raise HTTPException(504,"Codex worker timed out")
+            except Exception:raise HTTPException(502,"Codex worker failed")
+            try:after=await codex_admin._rpc("account/rateLimits/read")
+            except Exception:after={}
+            try:operations.record(model,time.monotonic()-started)
+            except Exception:log("operations","record_failed")
+            def snapshot(u):
+                l=u.get("rateLimits") or {}
+                return {k:(l.get(k) or {}).get("usedPercent") for k in ("primary","secondary")}
+            return Response(content=__import__("json").dumps({"answer":answer,"model":model,"seconds":round(time.monotonic()-started,1),"before":snapshot(usage),"after":snapshot(after)}),media_type="application/json",headers={"Cache-Control":"no-store"})
 
 @app.get("/admin/api/playground/preflight",dependencies=[Depends(require_admin)])
 async def playground_preflight():
