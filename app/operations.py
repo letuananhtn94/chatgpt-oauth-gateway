@@ -56,3 +56,35 @@ def set_default_model(model):
     if not isinstance(model,str) or not 1<=len(model)<=200:raise ValueError("Invalid model")
     with db() as c:
         c.execute("INSERT OR REPLACE INTO settings VALUES('default_model',?)",(model,))
+
+def chat_table(c):
+    c.execute("CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY,title TEXT NOT NULL,updated INTEGER NOT NULL,messages TEXT NOT NULL)")
+
+def list_chats():
+    with db() as c:
+        chat_table(c)
+        return [{"id":i,"title":t,"updated":u} for i,t,u in c.execute("SELECT id,title,updated FROM chats ORDER BY updated DESC")]
+
+def save_chat(chat_id,title,messages):
+    import json
+    payload=json.dumps(messages,ensure_ascii=False)
+    if len(payload)>250000:raise ValueError("History too large")
+    with db() as c:
+        chat_table(c)
+        c.execute("BEGIN IMMEDIATE")
+        if not c.execute("SELECT 1 FROM chats WHERE id=?",(chat_id,)).fetchone() and c.execute("SELECT count(*) FROM chats").fetchone()[0]>=100:
+            raise ValueError("Conversation limit reached")
+        c.execute("INSERT OR REPLACE INTO chats VALUES(?,?,?,?)",(chat_id,title,int(time.time()),payload))
+
+def read_chat(chat_id):
+    import json
+    with db() as c:
+        chat_table(c)
+        row=c.execute("SELECT title,messages FROM chats WHERE id=?",(chat_id,)).fetchone()
+        if row is None:raise LookupError("Conversation not found")
+        return {"id":chat_id,"title":row[0],"messages":json.loads(row[1])}
+
+def delete_chat(chat_id):
+    with db() as c:
+        chat_table(c)
+        c.execute("DELETE FROM chats WHERE id=?",(chat_id,))
