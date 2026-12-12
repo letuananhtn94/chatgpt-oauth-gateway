@@ -228,7 +228,19 @@ async def run_native(request:Request,body:dict,prompt:str="Explain Python list c
             started=time.monotonic()
             from .native_worker import execute
             try:
-                answer=await execute(model,prompt)
+                if setting("NATIVE_WORKER_URL"):
+                    import httpx
+                    token=setting("WORKER_TOKEN")
+                    if len(token)<32:raise RuntimeError("Worker token missing")
+                    async with httpx.AsyncClient(timeout=180,trust_env=False,follow_redirects=False) as client:
+                        result=await client.post(setting("NATIVE_WORKER_URL").rstrip("/")+"/execute",headers={"Authorization":"Bearer "+token},json={"model":model,"prompt":prompt})
+                    if result.status_code==504:raise asyncio.TimeoutError()
+                    if result.status_code==409:raise HTTPException(409,"Worker preflight rejected")
+                    result.raise_for_status()
+                    answer=result.json()["answer"]
+                else:
+                    answer=await execute(model,prompt)
+            except HTTPException:raise
             except asyncio.TimeoutError:raise HTTPException(504,"Codex worker timed out")
             except Exception:raise HTTPException(502,"Codex worker failed")
             try:after=await codex_admin._rpc("account/rateLimits/read")
