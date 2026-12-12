@@ -9,6 +9,8 @@ from .inference import HISTORY,connection_status,fetch_models,generate,log
 from .oauth import revoke
 from .security import delete_credentials,read_credentials
 
+from .codex_admin import codex_admin
+
 app=FastAPI(title="ChatGPT OAuth Gateway",docs_url=None,redoc_url=None,openapi_url=None)
 SESSIONS:dict[str,int]={}
 ATTEMPTS:deque[int]=deque(maxlen=100)
@@ -102,6 +104,19 @@ async def device_status():
         return {"enabled":False,"status":"discovery_unavailable"}
     return {"enabled":False,"status":"client_approval_required" if advertised else "grant_not_advertised"}
 
+@app.get("/admin/api/codex/{action}",dependencies=[Depends(require_admin)])
+async def codex_read(action:str):
+    if action not in ("status","models","limits"):raise HTTPException(404)
+    try:return await codex_admin.call(action)
+    except Exception:raise HTTPException(502,"Codex unavailable")
+
+@app.post("/admin/api/codex/{action}",dependencies=[Depends(require_admin)])
+async def codex_write(action:str,request:Request):
+    check_origin(request)
+    if action not in ("start","cancel","logout"):raise HTTPException(404)
+    try:return Response(content=__import__("json").dumps(await codex_admin.call(action)),media_type="application/json",headers={"Cache-Control":"no-store"})
+    except Exception:raise HTTPException(502,"Codex operation failed")
+
 @app.get("/admin/api/logs",dependencies=[Depends(require_admin)])
 def ui_logs():
     return {"events":list(HISTORY)}
@@ -138,13 +153,14 @@ HTML_PAGE="""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="vi
 <section id="dashboard" class="hidden">
 <div class="grid"><div class="panel"><small>Connection</small><h2 id="state">—</h2></div><div class="panel"><small>Plan permission</small><h2 id="plan">—</h2></div><div class="panel"><small>Models</small><h2 id="nmodels">—</h2></div></div>
 <div class="panel"><h2 data-vi="Tài khoản ChatGPT">ChatGPT account</h2><p id="account">—</p><p>Connect locally with <code>python -m app.cli login</code>, then securely transfer encrypted credential files to your VM.</p><a href="https://chatgpt.com/#settings/Usage" target="_blank" rel="noopener noreferrer">ChatGPT usage and limits</a><p><button class="danger" onclick="disconnect()">Disconnect</button> <button onclick="reload()">Refresh</button> <button onclick="logout()">Log out</button></p></div>
-<div class="panel"><h2>Device Code Authentication</h2><p id="device-state">Check official issuer support before enabling device sign-in.</p><button onclick="checkDevice()">Check Device Code availability</button></div><div class="panel"><h2 data-vi="Danh sách model khả dụng">Available models</h2><div id="models">—</div></div><div class="panel"><h2 data-vi="Nhật ký thao tác (không chứa dữ liệu nhạy cảm)">Activity (no prompts or secrets)</h2><pre id="logs">—</pre></div>
+<div class="panel"><h2>Native Codex</h2><p>Only authorize a login you personally initiated. Codex session is separate from OSS OAuth.</p><button onclick="codexAction('status')">Status</button> <button onclick="codexAction('start')">Login with Device Code</button> <button onclick="codexAction('cancel')">Cancel login</button> <button onclick="codexAction('models')">Models</button> <button onclick="codexAction('limits')">Usage limits</button> <button onclick="codexAction('logout')">Codex logout</button><p><a id="codex-link" target="_blank" rel="noopener noreferrer"></a></p><pre id="codex-result"></pre><p>Inference disabled until included-only billing can be verified.</p></div><div class="panel"><h2>OSS Device Code Authentication</h2><p id="device-state">Check official issuer support before enabling device sign-in.</p><button onclick="checkDevice()">Check Device Code availability</button></div><div class="panel"><h2 data-vi="Danh sách model khả dụng">Available models</h2><div id="models">—</div></div><div class="panel"><h2 data-vi="Nhật ký thao tác (không chứa dữ liệu nhạy cảm)">Activity (no prompts or secrets)</h2><pre id="logs">—</pre></div>
 </section><p id="msg" role="status"></p></main>
 <script>
 let currentLocale="en";function toggleLang(){currentLocale=currentLocale==="en"?"vi":"en";document.querySelectorAll("[data-vi]").forEach(el=>{if(!el.dataset.en)el.dataset.en=el.textContent;el.textContent=currentLocale==="vi"?el.dataset.vi:el.dataset.en})}
 const $=id=>document.getElementById(id);
 async function req(path,method='GET',body){const r=await fetch(path,{method,credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);return r.json()}
 async function checkDevice(){try{const r=await req('/admin/api/device/status');$('device-state').textContent=r.status==='grant_not_advertised'?'Device grant not advertised by OpenAI. Use local OAuth.':r.status==='client_approval_required'?'An approved device client and plan grant are required.':'Unable to verify issuer metadata.'}catch(e){$('device-state').textContent=e.message}}
+async function codexAction(action){if(action==='logout'&&!confirm('Log out of the saved Codex session?'))return;try{const write=['start','cancel','logout'].includes(action);const r=await req('/admin/api/codex/'+action,write?'POST':'GET',write?{}:undefined);$('codex-result').textContent=JSON.stringify(r,null,2);const link=$('codex-link');link.removeAttribute('href');link.textContent='';if(r.verification_url){link.href=r.verification_url;link.textContent='Open official OpenAI authorization page'} }catch(e){$('codex-result').textContent=e.message}}
 function say(v){$('msg').textContent=v}
 async function signIn(){try{await req('/admin/login','POST',{password:$('pass').value});$('pass').value='';await reload()}catch(e){say('Sign in failed: '+e.message)}}
 async function reload(){try{const s=await req('/admin/api/status');$('login').classList.add('hidden');$('dashboard').classList.remove('hidden');$('state').textContent=s.status;$('plan').textContent=s.plan_usage?'Granted':'Unavailable';$('account').textContent=s.email||'Not connected';try{const a=await req('/admin/api/models');$('nmodels').textContent=a.models.length;$('models').replaceChildren(...a.models.map(m=>{const p=document.createElement('p');p.textContent=m.display_name+' · '+m.slug;return p}))}catch(e){$('nmodels').textContent='—';$('models').textContent='Model catalog unavailable'}try{$('logs').textContent=JSON.stringify((await req('/admin/api/logs')).events,null,2)}catch(e){}say('')}catch(e){$('dashboard').classList.add('hidden');$('login').classList.remove('hidden')}}
