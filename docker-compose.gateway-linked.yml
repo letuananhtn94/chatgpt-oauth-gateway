@@ -35,4 +35,4 @@ volumes:
 networks:
   worker_link:
     external: true
-    name: ${WORKER_NETWORK:-gateway-worker-link}
+    name: gateway-worker-link
